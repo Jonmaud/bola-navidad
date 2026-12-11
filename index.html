@@ -52,8 +52,9 @@
   h1 { margin: 0; font: 700 clamp(1.6rem, 8.2vw, 2.15rem)/1.1 "Palatino Linotype", Palatino, Georgia, serif;
        color: var(--gold); text-shadow: 0 0 18px rgba(255,211,107,.45); }
   .greeting { margin: 0; font-size: clamp(.85rem, 3.6vw, .98rem); line-height: 1.4; color: var(--muted); }
-  .song { display: flex; align-items: center; gap: .55rem; font-weight: 650; font-size: clamp(.95rem, 4.4vw, 1.12rem);
+  .song { transition: opacity .7s ease; display: flex; align-items: center; gap: .55rem; font-weight: 650; font-size: clamp(.95rem, 4.4vw, 1.12rem);
           line-height: 1.2; word-break: break-word; }
+  .song.gone { opacity: 0; }
   .eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 16px; flex: none; }
   .eq b { width: 3px; height: 100%; background: var(--gold); border-radius: 1px; transform-origin: bottom;
           animation: eq 1s ease-in-out infinite; }
@@ -109,7 +110,7 @@
 
   /* TEXTOS: edítalos a tu gusto (se muestran tal cual, nunca como HTML) */
   var CFG = {
-    title:    "Merry Christmas!",
+    title:    "Merry Chritsmas!",
     greeting: "",
     footer:   "",
     lowText:  "Batería baja: conecta la bola por USB-C para cargarla.",
@@ -128,7 +129,46 @@
   /* t = título de la canción; b = batería 0-100; l=1 = aviso de batería baja */
   var song = (params.get("t") || "").replace(/[\u0000-\u001f\u007f]/g, " ")
     .replace(/\.(wav|bin)$/i, "").replace(/_/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
-  if (song) { $("song").textContent = song; $("songBox").hidden = false; }
+  /* La página no puede saber si la bola sigue sonando: lo deduce.
+   *  - toque nuevo mientras suena (mismo móvil, dentro de la duración) = la bola se ha parado
+   *  - pasada la duración (parámetro d, o DUR_DEFAULT si no llega) = la canción ha terminado */
+  var DUR_DEFAULT = 50;                      /* s; tus canciones duran 14-48 s */
+  var KEY = "bola_play";
+  var d = parseInt(params.get("d"), 10);
+  if (!(d > 0 && d < 600)) { d = DUR_DEFAULT; }
+  var box = $("songBox"), now = Date.now(), prev = null, start = now, playing = false;
+  var nav = (performance.getEntriesByType && performance.getEntriesByType("navigation")[0]) || {};
+  var reload = nav.type === "reload" || nav.type === "back_forward";
+  function save(o) { try { localStorage.setItem(KEY, JSON.stringify(o)); } catch (e) {} }
+  try { prev = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) {}
+  var prevOn = !!(prev && prev.on && (now - prev.s) < prev.d * 1000);
+
+  if (song) {
+    $("song").textContent = song;
+    if (reload && prev) {                              /* recarga: se conserva el estado */
+      playing = prevOn; start = prev.s; d = prev.d;
+    } else if (prevOn && (now - prev.s) > 2500) {      /* toque durante la reproducción = parada */
+      playing = false; save({ on: false });
+    } else if (prevOn) {                               /* doble lectura del mismo toque */
+      playing = true; start = prev.s; d = prev.d;
+    } else {                                           /* toque nuevo = empieza una canción */
+      playing = true; save({ s: now, d: d, on: true });
+    }
+  }
+  function render() {
+    var on = playing && (Date.now() - start) < d * 1000;
+    if (on) { box.hidden = false; return; }
+    if (playing) { playing = false; save({ on: false }); }
+    if (!box.hidden) {
+      box.classList.add("gone");                       /* fundido y se oculta */
+      setTimeout(function () { box.hidden = true; }, 750);
+    }
+  }
+  box.hidden = !playing;
+  if (playing) {
+    setTimeout(render, Math.max(0, start + d * 1000 - Date.now()) + 50);
+    document.addEventListener("visibilitychange", function () { if (!document.hidden) { render(); } });
+  }
 
   var raw = params.get("b"), pct = null;
   if (raw !== null && /^\d{1,3}$/.test(raw)) { pct = Math.min(100, parseInt(raw, 10)); }
